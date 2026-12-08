@@ -39,6 +39,11 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { QuotaWindowLabel } from "./QuotaWindowLabel";
+import {
+  collectLocalAntigravityAccounts,
+  isLocalAntigravityAccount,
+} from "./localAntigravityLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -603,7 +608,7 @@ function PoolWindowCard({
   readonly pool: LimitPoolWindow;
   readonly color: string;
   readonly now: number;
-  readonly label?: string | null | undefined;
+  readonly label?: ReactNode;
   readonly description?: string | undefined;
 }) {
   const m = useMessages();
@@ -644,9 +649,17 @@ function PoolWindowCard({
   );
 }
 
-function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
+function PoolSection({
+  pool,
+  now,
+  displayLabel,
+}: {
+  readonly pool: LimitPool;
+  readonly now: number;
+  readonly displayLabel?: string | undefined;
+}) {
   const color = barColor(pool.driver);
-  const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+  const label = displayLabel ?? providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
@@ -670,7 +683,13 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
             pool={window}
             color={color}
             now={now}
-            label={details?.label}
+            label={
+              pool.driver === "antigravity" ? (
+                <QuotaWindowLabel driver={pool.driver} window={window} />
+              ) : (
+                details?.label
+              )
+            }
             description={details?.description}
           />
         );
@@ -692,6 +711,15 @@ export function UsageLimitsPooled({
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
+  const antigravityPools = collectLocalAntigravityAccounts(quotaSources).flatMap((account) =>
+    collectLimitPools([account], now).map((pool) => ({ account, pool })),
+  );
+  const textQuotaSources = quotaSources.flatMap((source) => {
+    const quotaAccounts = source.quotaAccounts?.filter(
+      (account) => !isLocalAntigravityAccount(source.id, account),
+    );
+    return quotaAccounts?.length ? [{ ...source, quotaAccounts }] : [];
+  });
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
@@ -710,6 +738,14 @@ export function UsageLimitsPooled({
             <PoolSection pool={pool} now={now} />
           </Fragment>
         ))}
+        {antigravityPools.map(({ account, pool }) => (
+          <PoolSection
+            key={account.key}
+            pool={pool}
+            now={now}
+            displayLabel={account.sourceLabel ?? undefined}
+          />
+        ))}
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
         {({ payload }) =>
@@ -718,13 +754,13 @@ export function UsageLimitsPooled({
               handle={segmentPopover}
               actions={segmentPopoverActions}
               payload={payload}
-              pools={pools}
+              pools={[...pools, ...antigravityPools.map(({ pool }) => pool)]}
               now={now}
             />
           ) : null
         }
       </Popover>
-      {quotaSources.map((source) => (
+      {textQuotaSources.map((source) => (
         <section key={source.key} className="space-y-3 rounded-xl border p-4">
           <h2 className="text-sm font-medium">{source.label}</h2>
           {source.quotaAccounts?.map((account) => (
